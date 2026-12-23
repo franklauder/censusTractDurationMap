@@ -23,3 +23,15 @@ pal_car <- colorNumeric(
   domain = c(-max_val, max_val),
   reverse = TRUE
 )
+
+make_labels <- function(df) {
+  sprintf(
+    "<strong>Tract GEOID:</strong> %s<br/> 
+     <strong>Duration Rate Multiplier:</strong> %.2fx<br/>
+     <strong>95%% CrI:</strong> [%.2fx, %.2fx]",
+    df$GEOID,
+    df$duration_mult,
+    df$duration_mult_lower,
+    df$duration_mult_upper
+  ) |> lapply(HTML)
+}
