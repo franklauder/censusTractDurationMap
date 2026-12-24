@@ -10,7 +10,9 @@ library(renv)
 
 map_dur_sf <- readRDS("data/map_dur_app.rds")
 
+extreme_tract_map_combined <- readRDS("data/extreme_tract_map_combined.rds")
 
+extreme_tract_map_combined |> glimpse()
 
 
 state_bbox <- as.numeric(st_bbox(map_dur_sf))
@@ -81,3 +83,128 @@ ui <- page_sidebar(
   )
 )
 
+
+server <- function(input, output, session) {
+  
+  filtered_tracts <- reactive({
+    map_dur_sf |> 
+      filter(
+        duration_mult >= input$rr_range[1],
+        duration_mult <= input$rr_range[2]
+      )
+  })
+  
+  
+  output$icar_map <- renderLeaflet({
+    leaflet(map_dur_sf, options = leafletOptions(minZoom = 9.4, maxZoom = 18)) |> 
+      addProviderTiles(providers$Esri.WorldGrayCanvas, group = "Light Basemap") |> 
+      addProviderTiles(providers$Esri.WorldStreetMap, group = "Street Map") |> 
+      setView(lng = -071.9402820, lat = 42.3116934, zoom = 12) |> 
+      fitBounds(state_bbox[1], state_bbox[2], state_bbox[3], state_bbox[4]) |> 
+      addPolygons(
+        layerId = ~GEOID,
+        fillColor = ~pal_car(log(duration_mult)),
+        weight = 0.5,
+        opacity = 1,
+        color = "white",
+        fillOpacity = 0.75,
+        highlightOptions = highlightOptions(
+          weight = 2,
+          color = "#222222",
+          fillOpacity = 0.9,
+          bringToFront = TRUE
+          
+        ),
+        label = make_labels(map_dur_sf),
+        labelOptions = labelOptions(
+          style = list("font-weight" = "normal", padding = "4px 8px"),
+          textsize = "13px",
+          direction = "auto"
+        )
+      ) |> 
+      addLayersControl(
+        baseGroups = c("Light Basemap", "Street Map"),
+        options = layersControlOptions(collapsed = TRUE)
+      )  |> 
+      addMarkers(
+        data = extreme_tract_map_combined,
+        lng = ~LONGITUDE,
+        lat = ~LATITUDE,
+        popup = ~paste("Accident ID: ", ID,
+                       "<br>City: ", City,
+                       "<br>Road Type: ", road_category,
+                       "<br>Road: ", Street,
+                       "<br>Accident Duration Extreme Effect: ", duration_extreme_effect)
+      ) |> 
+      addLegend(
+        pal = pal_car,
+        values = c(-max_val, max_val),
+        opacity = 0.75,
+        title = "Log Accident Duration Ratio<br>(0 = Statewide Avg)",
+        position = "bottomright"
+      )  
+  })
+  
+  # Update polygons dynamically when slider changes
+  observeEvent(filtered_tracts(),{
+    df <- filtered_tracts()
+    proxy <- leafletProxy("duration_map") |> 
+      clearShapes()
+    
+    if (nrow(df) > 0) {
+      proxy |> 
+        addPolygons(
+          data = df,
+          layerId = ~GEOID,
+          fillColor = ~pal_car(log(duration_mult)),
+          weight = 0.5,
+          opacity = 1,
+          color = "white",
+          fillOpacity = 0.75,
+          highlightOptions = highlightOptions(
+            weight = 2,
+            color = "#222222",
+            fillOpacity = 0.9,
+            bringToFront = TRUE
+          ),
+          label = make_labels(df),
+          labelOptions = labelOptions(
+            style = list("font-weight" = "normal", padding = "4px 8px"),
+            textsize = "13px",
+            direction = "auto"
+          )
+        )
+    }
+  }, ignoreInit = TRUE)
+  
+  # Zoom to a specific GEOID when chosen from dropdown
+  observeEvent(input$selected_geoid, {
+    req(input$selected_geoid != "")
+    target <- map_dur_sf |> filter(GEOID == input$selected_geoid)
+    if (nrow(target) == 1) {
+      bbox <- as.numeric(st_bbox(target))
+      leafletProxy("duration_map") |> 
+        fitBounds(bbox[1], bbox[2], bbox[3], bbox[4], options = list(maxZoom = 13))
+    }
+  })
+  
+  # Reset button handler
+  observeEvent(input$reset_view, {
+    updateSliderInput(session, "rr_range", value = c(rr_min, rr_max))
+    updateSelectizeInput(session, "selected_geoid", selected = "")
+    leafletProxy("duration_map") |> 
+      fitBounds(state_bbox[1], state_bbox[2], state_bbox[3], state_bbox[4])
+  })
+  
+  # Live tract count summary in sidebar
+  output$tract_summary <- renderUI({
+    n_shown <- nrow(filtered_tracts())
+    n_total <- nrow(map_dur_sf)
+    tags$p(
+      tags$strong("Displayed Tracts: "),
+      sprintf("%s of %s (%.1f%%)", format(n_shown, big.mark = ","), format(n_total, big.mark = ","), (n_shown / n_total) *100)
+    )
+  })
+}
+
+shinyApp(ui, server)
